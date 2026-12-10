@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wiremit Transfers</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 850px; margin: 30px auto; padding: 0 15px; color: #222; }
+    h1 { color: #2e7d32; }
+    section { border: 1px solid #ddd; border-radius: 8px; padding: 15px; margin-bottom: 20px; }
+    label { display: inline-block; margin: 5px 10px 5px 0; }
+    input, select { padding: 6px; }
+    button { background: #2e7d32; color: white; border: none; padding: 7px 14px; border-radius: 4px; cursor: pointer; }
+    button.cancel { background: #c62828; padding: 4px 10px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th, td { text-align: left; padding: 6px; border-bottom: 1px solid #eee; font-size: 14px; }
+    #message { margin-top: 10px; font-weight: bold; }
+    .ok { color: #2e7d32; }
+    .error { color: #c62828; }
+  </style>
+</head>
+<body>
+  <h1>Wiremit Transfers</h1>
+
+  <!-- Part 1: create a transfer (POST /transfers) -->
+  <section>
+    <h2>Send money</h2>
+    <label>Customer ID <input type="number" id="customerId" value="1" min="1"></label>
+    <label>Recipient ID <input type="number" id="recipientId" value="1" min="1"></label>
+    <label>Amount (USD) <input type="number" id="amount" value="100" step="0.01"></label>
+    <button onclick="createTransfer()">Create transfer</button>
+    <div id="message"></div>
+  </section>
+
+  <!-- Part 2: list a customer's transfers (GET /customers/{id}/transfers) -->
+  <section>
+    <h2>Customer transfers</h2>
+    <label>Customer ID <input type="number" id="listCustomerId" value="1" min="1"></label>
+    <label>Status
+      <select id="statusFilter">
+        <option value="">All</option>
+        <option>PENDING</option>
+        <option>PAID</option>
+        <option>FAILED</option>
+        <option>CANCELLED</option>
+      </select>
+    </label>
+    <button onclick="loadTransfers()">Show transfers</button>
+    <table>
+      <thead>
+        <tr><th>ID</th><th>Recipient</th><th>Amount</th><th>Fee</th><th>Total</th><th>Status</th><th>Created</th><th></th></tr>
+      </thead>
+      <tbody id="transferRows"></tbody>
+    </table>
+  </section>
+
+  <script>
+    // Show a message in green (ok) or red (error)
+    function showMessage(text, isError) {
+      const box = document.getElementById("message");
+      box.textContent = text;
+      box.className = isError ? "error" : "ok";
+    }
+
+    // The API sends errors as {"error": "..."} or {"detail": "..."}
+    function errorText(data) {
+      return data.error || data.detail || "Something went wrong";
+    }
+
+    async function createTransfer() {
+      // Build the JSON body the API expects
+      const body = {
+        customerId: Number(document.getElementById("customerId").value),
+        recipientId: Number(document.getElementById("recipientId").value),
+        amount: Number(document.getElementById("amount").value),
+      };
+
+      // Send a POST request to the API
+      const response = await fetch("/transfers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json();
+
+      if (response.status === 201) {
+        showMessage("Transfer #" + data.id + " created. Fee: $" + data.fee + ", total: $" + data.total, false);
+        // Refresh the table below for that customer
+        document.getElementById("listCustomerId").value = body.customerId;
+        loadTransfers();
+      } else {
+        showMessage("Error: " + errorText(data), true);
+      }
+    }
+
+    async function loadTransfers() {
+      const customerId = document.getElementById("listCustomerId").value;
+      const status = document.getElementById("statusFilter").value;
+
+      let url = "/customers/" + customerId + "/transfers";
+      if (status) {
+        url += "?status=" + status;
+      }
+
+      const response = await fetch(url);
+      const data = await response.json();
+      const tbody = document.getElementById("transferRows");
+      tbody.innerHTML = "";
+
+      if (!response.ok) {
+        showMessage("Error: " + errorText(data), true);
+        return;
+      }
+
+      for (const t of data) {
+        const row = document.createElement("tr");
+        const cells = [t.id, t.recipientId, "$" + t.amount, "$" + t.fee, "$" + t.total, t.status,
+                       new Date(t.createdAt).toLocaleString()];
+        for (const value of cells) {
+          const td = document.createElement("td");
+          td.textContent = value;   // textContent is safe: it never runs HTML
+          row.appendChild(td);
+        }
+
+        // Only PENDING transfers can be cancelled, so only they get a button
+        const actionCell = document.createElement("td");
+        if (t.status === "PENDING") {
+          const button = document.createElement("button");
+          button.textContent = "Cancel";
+          button.className = "cancel";
+          button.onclick = () => cancelTransfer(t.id);
+          actionCell.appendChild(button);
+        }
+        row.appendChild(actionCell);
+        tbody.appendChild(row);
+      }
+    }
+
+    async function cancelTransfer(id) {
+      const response = await fetch("/transfers/" + id + "/cancel", { method: "PATCH" });
+      const data = await response.json();
+      if (response.ok) {
+        showMessage("Transfer #" + id + " cancelled", false);
+        loadTransfers();
+      } else {
+        showMessage("Error: " + errorText(data), true);
+      }
+    }
+
+    // Load the table when the page opens
+    loadTransfers();
+  </script>
+</body>
+</html>
